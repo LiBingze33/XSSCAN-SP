@@ -1,0 +1,44 @@
+/* idk what this is ,, looks like it does not make any visible changes */
+.ProjectnameProjectname{
+        color: bisque;
+}
+
+/* modal elements - project name , project description textbox */
+label{
+        display: block;
+}
+input[type=text]{
+        width: 100%;
+}
+textarea{
+        width: 100%;
+        resize: none;
+}
+
+/* import file button */
+.importButton{
+        background-color:#F59e47;
+        border-style: none;
+        
+}
+.importButton:hover{
+        background-color:#F18417;
+        border-style: none;
+        
+}
+.importButton:hover:active{
+        background-color:#F18417;
+        border-style: none;
+}
+
+/* new project modal / pop-up */
+.modal-backdrop{
+        background-color: #F7d79f;
+}
+.myModal .modal-content{
+        background-color:#Fffefd;
+}
+
+.bttn{
+        margin: 5px;
+}

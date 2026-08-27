@@ -1,0 +1,43 @@
+.wrapper{
+    display: flex;
+    justify-content:left;
+    align-items: left;
+}
+.sarifInfo{
+    text-align: left;
+}
+.accordion{
+    width:90%;
+}
+.item{
+    background:#F5F5DC;
+    margin-bottom: 5px;
+    padding: 10px 20px;
+
+}
+.title{
+    color: black;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;    /*doesnt make a diff from what i can see*/
+    cursor: pointer;
+}
+.content{
+    background-color: #ececec;
+    transition: all 0.3s cubic-bezier(1,0,1,0);
+}
+.content.show{
+    height: auto;
+    max-height: 9999px;
+    transition: all 0.3s cubic-bezier(1,0,1,0);
+}
+
+
+.testing{
+    width: 1000px;
+    border: 2px solid green;
+    padding: 5px;
+    margin-bottom: 10px;
+    align-items: left;
+}
+

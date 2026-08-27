@@ -1,0 +1,36 @@
+dl {
+  list-style-type: none;
+  margin: 0;
+  padding: 0;
+  width: 15%;
+  background-color: #dcccbc;
+  position: fixed;
+  height: 100%;
+  overflow: auto;
+}
+.projtitle {
+  font-size: 2.25vw;
+}
+.vertBttnNotSelected {
+  width: 100%;
+  background-color: transparent;
+  color: black;
+  padding: 15px;
+  border: 0px;
+}
+.vertBttnSelected{
+  width: 100%;
+  background-color: #e28743;
+  color: black;
+  padding: 15px;
+  border: 0px;
+}
+.vertBttnNotSelected:hover {
+  background-color: #ffa500 ;
+  color: black;
+  /* background-color: rgb(224, 192, 95); */
+  transition: 0.5s;
+}
+.vertBttnSelected:hover{
+  background-color: #e28743 !important
+}

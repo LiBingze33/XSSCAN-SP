@@ -1,0 +1,5 @@
+
+.vscode/settings.json
+*.sarif
+client/package-lock.json
+server/package-lock.json
