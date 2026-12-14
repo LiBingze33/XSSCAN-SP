@@ -24,3 +24,18 @@ server/**/*.db/
 # Logs
 *.log
 npm-debug.log*
+
+# CodeQL generated databases and test outputs
+server/test-db/
+server/test-db-*/
+server/test-project/
+server/QL_files/.codeql/
+server/QL_files/codeql-pack.lock.yml
+
+# XSScan generated scan data
+server/projfolder/
+
+# Generated CodeQL files
+*.bqrs
+*.sarif
+*.sarif.json
