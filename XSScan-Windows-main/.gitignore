@@ -1,5 +1,26 @@
+# VS Code
+.vscode/
+!.vscode/extensions.json
 
-.vscode/settings.json
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Generated security scan results
 *.sarif
-client/package-lock.json
-server/package-lock.json
+*.sarif.json
+
+# Uploaded projects and CodeQL databases
+server/projfolder/
+server/**/*.db
+server/**/*.db/
+
+# Logs
+*.log
+npm-debug.log*
