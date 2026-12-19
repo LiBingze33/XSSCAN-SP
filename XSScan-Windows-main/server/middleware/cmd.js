@@ -74,7 +74,20 @@ function CheckProjFolder(projname) {
 
   return relativePath;
 }
-
+function setScanStatus(projid, status, errorMessage = null) {
+  return new Promise((resolve, reject) => {
+    db.query(
+      `UPDATE xsscan.projectlist
+       SET ScanStatus = ?, ScanError = ?
+       WHERE ProjID = ?`,
+      [status, errorMessage, projid],
+      (error) => {
+        if (error) reject(error);
+        else resolve();
+      },
+    );
+  });
+}
 // Receive an uploaded ZIP and start the scan.
 async function unzip_projfile(projfilepath, projid) {
   const projectDir = path.resolve(SERVER_DIR, projfilepath);
@@ -105,7 +118,11 @@ async function unzip_projfile(projfilepath, projid) {
   } catch (error) {
     console.error(`[XSScan ${projid}] Scan failed:`, error);
 
-    // Preserve project files for troubleshooting.
+    try {
+      await setScanStatus(projid, "failed", error.message);
+    } catch (dbError) {
+      console.error("Failed to save scan status:", dbError);
+    }
   }
 }
 
@@ -167,7 +184,7 @@ async function execute_QL(databaseDir, projectDir, projid) {
     "--format=sarif-latest",
     `--output=${reportPath}`,
   ]);
-
+  await setScanStatus(projid, "completed");
   console.log(`[XSScan ${projid}] SARIF generated: ${reportPath}`);
 }
 

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { Button } from "react-bootstrap";
+import { Button, Spinner } from "react-bootstrap";
 import axios from "axios";
+
 import Dom from "../component/dom";
 import Reflected from "../component/reflected";
 import Stored from "../component/stored";
@@ -12,190 +13,204 @@ import Xssthroughexception from "../component/xss-through-exception";
 import Xssunsafeplugin from "../component/xss-unsafe-plugin";
 import Clientsidexss from "../component/client-site-xss";
 import Codeinjection from "../component/code-injection";
+
 import "../css/indiv.css";
 
+// Map SARIF result categories to existing React components.
+const resultComponents = {
+  Reflectedxss: Reflected,
+  Storedxss: Stored,
+  Xssthroughdom: Dom,
+  Badtagfilter: Badtag,
+  Htmlconstructedfrominput: Htmlconstructedfrominput,
+  Incompletehtmlattributesanitization: Incompletehtmlattributesanitization,
+  Xssthroughexception: Xssthroughexception,
+  Xssunsafeplugin: Xssunsafeplugin,
+  Clientsidexss: Clientsidexss,
+  Codeinjection: Codeinjection,
+};
+
+function formatName(name) {
+  return name
+    .replaceAll("-", " ")
+    .replaceAll(/xss/gi, "XSS")
+    .replaceAll(/html/gi, "HTML");
+}
+
 export const IndivProject = () => {
-  const projid = useLocation().pathname.slice(
-    useLocation().pathname.lastIndexOf("/") + 1,
-    useLocation().pathname.length
+  const location = useLocation();
+  const projid = location.pathname.split("/").pop();
+
+  const [results, setResults] = useState(null);
+  const [status, setStatus] = useState("loading");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [activeTab, setActiveTab] = useState("projinfo");
+
+  const projects = JSON.parse(sessionStorage.getItem("projectsinfo") || "[]");
+
+  const projectdetails = projects.find(
+    (project) => String(project.projid) === projid,
   );
 
-  const getdata = (projid) => {
-    let data = JSON.parse(sessionStorage.getItem("projectsinfo"));
-    for (let i = 0; i < data.length; i++) {
-      if (JSON.stringify(data[i].projid) === projid) {
-        data = data[i];
+  const projfilepath = projectdetails?.projfilepath;
+
+  useEffect(() => {
+    if (!projfilepath) {
+      setStatus("error");
+      setErrorMessage("Project details could not be found.");
+      return;
+    }
+
+    let cancelled = false;
+    let retryTimer;
+
+    sessionStorage.removeItem("xssattack");
+
+    setResults(null);
+    setStatus("loading");
+
+    async function checkScanStatus() {
+      try {
+        const response = await axios.get(
+          `http://localhost:5000/api/scan-status/${projid}`,
+        );
+
+        if (cancelled) return;
+
+        const scanStatus = response.data.status;
+
+        if (scanStatus === "failed") {
+          setStatus("error");
+          setErrorMessage(response.data.error || "CodeQL scanning failed.");
+          return;
+        }
+
+        if (scanStatus === "completed") {
+          const resultResponse = await axios.post(
+            "http://localhost:5000/api/results/",
+            {
+              projid,
+              projfilepath,
+            },
+          );
+
+          if (cancelled) return;
+
+          sessionStorage.setItem(
+            "xssattack",
+            JSON.stringify(resultResponse.data),
+          );
+
+          setResults(resultResponse.data);
+          setStatus("completed");
+          return;
+        }
+
+        // Still processing. Check again after 2 seconds.
+        retryTimer = setTimeout(checkScanStatus, 2000);
+      } catch (error) {
+        if (cancelled) return;
+
+        setStatus("error");
+        setErrorMessage("Unable to check scan status. Check the backend.");
       }
     }
-    return data;
-  };
 
-  var projectdetails = getdata(projid);
-  const loadData = async () => {
-    await axios
-      .post("http://localhost:5000/api/results/", {
-        projid: projid,
-        projfilepath: projectdetails["projfilepath"],
-      })
-      .then((response) => {
-        sessionStorage.setItem("xssattack", JSON.stringify(response.data));
-      })
-      .catch((err) => {
-        if (err.response.status === 404){
-          sessionStorage.setItem("alert", "Missing");
-        }else if(err.response.status === 425){
-          sessionStorage.setItem("alert", "onhold");
-        }
-        window.location.replace("/");
-      });
-  };
-  loadData();
-  const [isactive, setIsactive] = useState({ id: "projinfo" });
-  useEffect(() => {
-  }, [isactive]);
+    checkScanStatus();
 
-  const showdiv = (e) => {
-    setIsactive({
-      id: e.target.id,
-    });
-  };
-  let xssdata, alldata;
-  try {
-    alldata = JSON.parse(sessionStorage.getItem("xssattack"));
-    xssdata = Object.keys(JSON.parse(sessionStorage.getItem("xssattack")));
-  } catch (TypeError) {
-    setTimeout(() => {
-      window.location.reload(false);
-    }, 1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+    };
+  }, [projid, projfilepath]);
+
+  if (status === "loading") {
+    return (
+      <div className="container text-center mt-5">
+        <Spinner animation="border" variant="primary" />
+
+        <h3 className="mt-3">Scanning in progress...</h3>
+
+        <p>XSScan is checking for the CodeQL SARIF report.</p>
+
+        <p className="text-muted">
+          Results will appear automatically when available.
+        </p>
+      </div>
+    );
   }
-  function rename(name) {
-    name = name.replaceAll("-", " ");
-    name = name.replaceAll("xss", "XSS");
-    name = name.replaceAll("html", "HTML");
-    name = name.split(" ");
 
-    for (let i = 0; i < name.length; i++) {
-      name[i] = name[i][0].toUpperCase() + name[i].substr(1);
-    }
+  if (status === "error") {
+    return (
+      <div className="container text-center mt-5">
+        <h3>Unable to display results</h3>
 
-    return name.join(" ");
+        <p>{errorMessage}</p>
+
+        <Button onClick={() => window.location.reload()}>Retry</Button>
+      </div>
+    );
   }
+
+  const categories = Object.keys(results || {});
+
+  // Render only the selected vulnerability component.
+  const SelectedComponent = resultComponents[activeTab];
+
   return (
-    <>
-      <div className="container-fluid">
-        <div className="row">
-          <div className="col-2 px-0 ">
-            <dl>
-              <dt>
-                <h1 className="projtitle">{projectdetails.projname}</h1>
-              </dt>
-              {xssdata.map((item, i) => (
-                <dd>
-                  <Button
-                    className={
-                      isactive.id === rename(item)
-                        ? "vertBttnSelected"
-                        : "vertBttnNotSelected "
-                    }
-                    id={rename(item)}
-                    onClick={showdiv}
-                  >
-                    {rename(alldata[item]["ruleid"])}
-                  </Button>
-                </dd>
-              ))}
-            </dl>
-          </div>
-          <div className="col-10">
-            <div
-              className={
-                isactive.id === "projinfo" ? `projinfo` : "projinfo d-none"
-              }
-            >
-              <h2 className="d-flex justify-content-start">
-                Project Description
-              </h2>
-              <p>{projectdetails.projdes}</p>
-            </div>
-            <div
-              className={isactive.id === "StoredXSS" ? `stored` : "stored d-none"}
-            >
-              <Stored />
-            </div>
-            <div
-              className={
-                isactive.id === "ReflectedXSS" ? `reflected` : "reflected d-none"
-              }
-            >
-              <Reflected />
-            </div>
-            <div className={isactive.id === "Xssthroughdom" ? `dom` : "dom d-none"}>
-              <Dom />
-            </div>
-            <div
-              className={isactive.id === "Badtagfilter" ? `badtag` : "badtag d-none"}
-            >
-              <Badtag />
-            </div>
-            <div
-              className={
-                isactive.id === "Xssthroughexception"
-                  ? `xssthroughexception`
-                  : "xssthroughexception d-none"
-              }
-            >
-              <Xssthroughexception />
-            </div>
-            <div
-              className={
-                isactive.id === "Xssunsafeplugin"
-                  ? `xssunsafeplugin`
-                  : "xssunsafeplugin d-none"
-              }
-            >
-              <Xssunsafeplugin />
-            </div>
-            <div
-              className={
-                isactive.id === "Htmlconstructedfrominput"
-                  ? `htmlconstructedfrominput`
-                  : "htmlconstructedfrominput d-none"
-              }
-            >
-              <Htmlconstructedfrominput />
-            </div>
-            <div
-              className={
-                isactive.id === "IncompleteHTMLattributesanitization"
-                  ? `incompletehtmlattributesanitization`
-                  : "incompletehtmlattributesanitization d-none"
-              }
-            >
-              <Incompletehtmlattributesanitization />
-            </div>
-            <div
-              className={
-                isactive.id === "ClientsideXSS"
-                  ? `Clientsidexss`
-                  : "Clientsidexss d-none"
-              }
-            >
-              <Clientsidexss />
-            </div>
-            <div
-              className={
-                isactive.id === "Codeinjection"
-                  ? `Codeinjection`
-                  : "Codeinjection d-none"
-              }
-            >
-              <Codeinjection />
-            </div>
+    <div className="container-fluid">
+      <div className="row">
+        <div className="col-2 px-0">
+          <dl>
+            <dt>
+              <h1 className="projtitle">{projectdetails?.projname}</h1>
+            </dt>
 
+            <dd>
+              <Button
+                className={
+                  activeTab === "projinfo"
+                    ? "vertBttnSelected"
+                    : "vertBttnNotSelected"
+                }
+                onClick={() => setActiveTab("projinfo")}
+              >
+                Project Info
+              </Button>
+            </dd>
 
-          </div>
+            {categories.map((item) => (
+              <dd key={item}>
+                <Button
+                  className={
+                    activeTab === item
+                      ? "vertBttnSelected"
+                      : "vertBttnNotSelected"
+                  }
+                  onClick={() => setActiveTab(item)}
+                >
+                  {formatName(results[item].ruleid)}
+                </Button>
+              </dd>
+            ))}
+          </dl>
+        </div>
+
+        <div className="col-10">
+          {activeTab === "projinfo" && (
+            <div className="projinfo">
+              <h2>Project Description</h2>
+              <p>{projectdetails?.projdes}</p>
+
+              {categories.length === 0 && (
+                <p>No vulnerabilities were reported.</p>
+              )}
+            </div>
+          )}
+
+          {SelectedComponent && <SelectedComponent />}
         </div>
       </div>
-    </>
+    </div>
   );
 };

@@ -39,7 +39,7 @@ app.delete("/api/project/:id", (req, res) => {
 app.post("/api/allproject/:name", function (req, res) {
   var projname = req.params.name;
   var projfilepath = CheckProjFolder(projname);
-  console.log(projfilepath)
+  console.log(projfilepath);
   var uploadTo = multer({
     storage: multer.diskStorage({
       destination: projfilepath,
@@ -68,7 +68,7 @@ app.post("/api/allproject/:name", function (req, res) {
         if (err) {
           console.log(`Error: ${err}`);
           delprojfolder(null, projfilepath);
-          res.status(500).send(err)
+          res.status(500).send(err);
         } else {
           unzip_projfile(projfilepath, result.insertId);
           // unzip_projfile(projname, result.insertId);
@@ -91,7 +91,32 @@ app.post("/api/results", (req, res) => {
     res.status(200).send(results);
   }
 });
+app.get("/api/scan-status/:id", (req, res) => {
+  const sql = `
+    SELECT ScanStatus, ScanError
+    FROM xsscan.projectlist
+    WHERE ProjID = ?
+  `;
 
+  db.query(sql, [req.params.id], (error, rows) => {
+    if (error) {
+      return res.status(500).json({
+        error: "Database error",
+      });
+    }
+
+    if (rows.length === 0) {
+      return res.status(404).json({
+        error: "Project not found",
+      });
+    }
+
+    res.json({
+      status: rows[0].ScanStatus,
+      error: rows[0].ScanError,
+    });
+  });
+});
 app.listen(5000, () => {
   console.log(`Server is running on port 5000`);
 });
