@@ -1,111 +1,228 @@
-var exec = require("child_process").exec;
 const fs = require("fs");
-const decompress = require("decompress");
 const path = require("path");
+const os = require("os");
+const { spawn } = require("child_process");
+const decompress = require("decompress");
 const db = require("./databasecontroller");
 
-let Gprojid, Gprojfilepath;
+// Directories
+const SERVER_DIR = path.resolve(__dirname, "..");
+const PROJECTS_DIR = path.join(SERVER_DIR, "projfolder");
+const QUERIES_DIR = path.join(SERVER_DIR, "QL_files");
 
-// create ProjFolder folder to store project#
-function CreateProjFolder() {
-  exec("mkdir ../server/projfolder", (error, stdout, stderr) => {
-    if (error) {
-      console.log(`error: ${error.message}`);
-      return;
-    }
-  });
-}
+// Keep the CodeQL database outside the Desktop on Windows.
+const CODEQL_WORK_DIR =
+  process.platform === "win32"
+    ? "C:\\CodeQL-Work"
+    : path.join(os.tmpdir(), "xsscan-codeql");
 
-// Check for ProjFolder folder
-function CheckProjFolder(projname) {
-  //Check for ../projfolder in server
-  exec(`cd ../server/projfolder`, (error, stdout, stderr) => {
-    if (error) {
-      CreateProjFolder();
-      CheckProjFolder(projname);
-      return;
-    }
-  });
-  projname = projname.replace(/[^A-Z0-9]+/ig, "_");
-  // if ProjFolder is present --> run create indiv project
-  Gprojfilepath = `..\\server\\projfolder\\${projname}\\`;
-  return Gprojfilepath;
-}
+// Use the installed Windows CodeQL executable if available.
+// Otherwise use CodeQL from PATH.
+const CODEQL =
+  process.env.CODEQL_PATH ||
+  (process.platform === "win32" && fs.existsSync("C:\\codeql\\codeql.exe")
+    ? "C:\\codeql\\codeql.exe"
+    : "codeql");
 
-//unzip given zip file
-function unzip_projfile(projfilepath,projid) {
-  // let filepath = `./projfolder/${projname}/`;
-  Gprojid = projid
-  const files = fs.readdirSync(projfilepath); //check into the directory to put
-  const zippedFiles = files.filter((file) => {
-    return path.extname(file) === ".zip";
-  });
-  const firstZippedFile = zippedFiles[0];
-  const zip_name = firstZippedFile.substring(0, firstZippedFile.length - 4);
+// Run CodeQL and display its output in the terminal.
+function runCodeQL(args) {
+  return new Promise((resolve, reject) => {
+    console.log("\n[CodeQL] Running:", args.join(" "));
 
-  decompress(`${projfilepath}${firstZippedFile}`, `${projfilepath}${zip_name}`)
-    .then((files) => {
-      create_db(projfilepath, zip_name);
-    })
-    .catch((error) => {
-      console.log(`decompress: ${error}`);
-      delprojfolder(Gprojid, Gprojfilepath);
+    const child = spawn(CODEQL, args, {
+      cwd: SERVER_DIR,
+      stdio: "inherit",
+      shell: false,
     });
-}
 
-//create db for codeql
-function create_db(filepath, zip_name) {
-  let command = `codeql database create ${filepath}/server.db --language=javascript --source-root=${filepath}/${zip_name}`;
-  exec(command, (error, stdout, stderr) => {
-    if (!error) {
-      execute_QL(filepath);
-      return;
-    }
-    console.log(`error: ${error.message}`);
-    delprojfolder(Gprojid, Gprojfilepath);
-    // console.log(`stderr: ${stderr} \n stdout: ${stdout}`);
+    child.on("error", (error) => {
+      reject(error);
+    });
+
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`CodeQL exited with code ${code}`));
+      }
+    });
   });
 }
 
-function execute_QL(filepath) {
-  let command = `codeql database analyze ${filepath}server.db ./QL_files --format=sarif-latest --output=${filepath}server.sarif --download`;
-  exec(command, (error, stdout, stderr) => {
-    if (error) {
-      console.log(`execute_QL() error: ${error}`);
-      delprojfolder(Gprojid, Gprojfilepath);
-      return;
-    }
-    console.log("execute_QL completed");
-  });
-}
+// Create the upload directory for a project.
+// Returns a short relative path suitable for the
+// existing MySQL ProjFilePath column.
+function CheckProjFolder(projname) {
+  const safeName = projname.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-function delprojfolder(projid,filepath) {
-  if (projid != null){
-    deletefromdb(projid)
+  if (!safeName) {
+    throw new Error("Invalid project name");
   }
-  exec(`rmdir /s /q ${filepath}`, (error, stdout, stderr) => {
-    if (error) {
-      console.log(`Error in delprojfolder: ${error}`);
-      return false;
-    } else {
-      // console.log(`stderr: ${stderr} \n stdout: ${stdout}`);
-      return true;
-    }
-  });
+
+  const relativePath = path.join("projfolder", safeName);
+
+  // Existing MySQL schema uses varchar(45).
+  if (relativePath.length > 45) {
+    throw new Error("Project name is too long");
+  }
+
+  const absolutePath = path.join(SERVER_DIR, relativePath);
+
+  fs.mkdirSync(absolutePath, { recursive: true });
+
+  console.log("[XSScan] Project folder:", absolutePath);
+
+  return relativePath;
 }
 
-function deletefromdb(projid) {
-  const sqli = `delete from xsscan.projectlist where projid = ?`;
-  db.query(sqli, projid, (err, result) => {
-    if (err) {
-      console.log(`Error: ${err}`);
+// Receive an uploaded ZIP and start the scan.
+async function unzip_projfile(projfilepath, projid) {
+  const projectDir = path.resolve(SERVER_DIR, projfilepath);
+
+  try {
+    const files = fs.readdirSync(projectDir);
+
+    const zipFile = files.find((file) => file.toLowerCase().endsWith(".zip"));
+
+    if (!zipFile) {
+      throw new Error("No ZIP file found");
     }
-  });
+
+    const zipName = path.parse(zipFile).name;
+    const zipPath = path.join(projectDir, zipFile);
+    const sourceDir = path.join(projectDir, zipName);
+
+    console.log(`[XSScan ${projid}] Extracting ZIP...`);
+
+    fs.mkdirSync(sourceDir, { recursive: true });
+
+    await decompress(zipPath, sourceDir);
+
+    console.log(`[XSScan ${projid}] ZIP extracted`);
+
+    // Continue to CodeQL.
+    await create_db(projectDir, sourceDir, projid);
+  } catch (error) {
+    console.error(`[XSScan ${projid}] Scan failed:`, error);
+
+    // Preserve project files for troubleshooting.
+  }
+}
+
+// Create a CodeQL database from extracted source.
+async function create_db(projectDir, sourceDir, projid) {
+  fs.mkdirSync(CODEQL_WORK_DIR, { recursive: true });
+
+  // Unique temporary location for each scan.
+  const workDir = path.join(CODEQL_WORK_DIR, `xsscan-${projid}-${Date.now()}`);
+
+  const databaseDir = path.join(workDir, "server.db");
+
+  fs.mkdirSync(workDir, { recursive: true });
+
+  console.log(`[XSScan ${projid}] Creating CodeQL database...`);
+
+  try {
+    await runCodeQL([
+      "database",
+      "create",
+      databaseDir,
+      "--language=javascript-typescript",
+      `--source-root=${sourceDir}`,
+    ]);
+
+    console.log(`[XSScan ${projid}] Database created`);
+
+    await execute_QL(databaseDir, projectDir, projid);
+  } finally {
+    // Only remove the temporary database after CodeQL
+    // has finished. Keep the uploaded files and SARIF.
+    try {
+      fs.rmSync(workDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+        retryDelay: 500,
+      });
+    } catch (error) {
+      console.warn(
+        `[XSScan ${projid}] Temporary cleanup failed:`,
+        error.message,
+      );
+    }
+  }
+}
+
+// Run XSScan's custom security queries.
+async function execute_QL(databaseDir, projectDir, projid) {
+  const reportPath = path.join(projectDir, "server.sarif");
+
+  console.log(`[XSScan ${projid}] Running security analysis...`);
+
+  await runCodeQL([
+    "database",
+    "analyze",
+    databaseDir,
+    QUERIES_DIR,
+    "--format=sarif-latest",
+    `--output=${reportPath}`,
+  ]);
+
+  console.log(`[XSScan ${projid}] SARIF generated: ${reportPath}`);
+}
+
+// Delete project metadata.
+function deletefromdb(projid) {
+  db.query(
+    "DELETE FROM xsscan.projectlist WHERE projid = ?",
+    [projid],
+    (error) => {
+      if (error) {
+        console.error("[XSScan] MySQL error:", error);
+      }
+    },
+  );
+}
+
+// Delete a project and its uploaded files.
+function delprojfolder(projid, filepath) {
+  const target = path.resolve(SERVER_DIR, filepath);
+
+  // Prevent deletion outside the projects directory.
+  const relative = path.relative(PROJECTS_DIR, target);
+
+  if (
+    !relative ||
+    relative === ".." ||
+    relative.startsWith(".." + path.sep) ||
+    path.isAbsolute(relative)
+  ) {
+    console.error("[XSScan] Invalid deletion path");
+    return false;
+  }
+
+  try {
+    fs.rmSync(target, {
+      recursive: true,
+      force: true,
+    });
+
+    if (projid != null) {
+      deletefromdb(projid);
+    }
+
+    console.log("[XSScan] Project deleted:", target);
+
+    return true;
+  } catch (error) {
+    console.error("[XSScan] Delete failed:", error);
+    return false;
+  }
 }
 
 module.exports = {
   CheckProjFolder,
   unzip_projfile,
   delprojfolder,
-  deletefromdb
+  deletefromdb,
 };
